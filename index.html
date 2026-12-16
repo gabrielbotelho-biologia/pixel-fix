@@ -1166,13 +1166,17 @@ function doRepair(j,bonus,miniScore){
  if(Math.random()<clamp(errP,0,.6)&&!j.tutorial){
    /* erro: precisa refazer, gasta tempo e uma peça pode ir pro lixo */
    const lost=parts.length&&Math.random()<.5?pick(parts):null;
-   toast("Ops! Algo deu errado no reparo"+(lost?" e a peça "+PARTS[lost.part].name+" foi danificada":"")+". Tente de novo — ferramenta melhor reduz esse risco.");
+   /* só a peça danificada se perde; as outras voltam pro estoque pra tentar de novo */
+   parts.forEach(pt=>{if(pt!==lost)addInv(pt.part,j.quality,1);});
+   toast("Ops! Algo deu errado no reparo"+(lost?" e a peça "+PARTS[lost.part].name+" foi danificada (as outras voltaram pro estoque)":" — nenhuma peça se perdeu")+". O cliente continua esperando: tente reparar de novo. Ferramenta melhor reduz esse risco.");
    sfx.bad();buzz(60);render();autosave();return;
  }
  j.repaired=true;j.repairBonus=!!bonus;
  if(j.kind==="proprio"){j.status="proprio_pronto";toast(j.device.name+" consertado! Ponha na prateleira pra revender.");}
- else{j.status="pronto";toast("Reparo pronto! Entregue pro cliente.");}
+ else{j.status="pronto";toast(j.special?"Reparo pronto! Entregue pro "+j.client+" pra concluir a missão.":"Reparo pronto! Entregue pro "+j.client+" pra ele ir embora.");}
  choreoWork();sfx.ok();buzz(30);emit("repair");render();autosave();
+ if(j.status==="pronto")setTimeout(()=>{const b=document.querySelector("[data-tut='deliver']");
+   if(b){b.classList.add("tutHi","arrow");b.scrollIntoView({block:"center",behavior:SET.reduceFx?"auto":"smooth"});}},80);
 }
 function deliverJob(jobId){
  const j=S.jobs.find(x=>x.id===jobId);if(!j||j.status!=="pronto")return;
@@ -1205,8 +1209,12 @@ function deliverJob(jobId){
  j.status="entregue";
  if(S.stats.fixed===100)toast("100 aparelhos consertados! Troféu novo na prateleira da loja.");
  const showDeliverModal=()=>openModal("<h3>Entregue!</h3><p><b>"+j.client+"</b> pegou o "+j.device.name+" funcionando.</p>"+
+  (specialText?"<p>"+specialText+"</p>":"")+
   "<div class='reviewStars'>"+"★".repeat(stars)+"<span style='color:#33565f'>"+"★".repeat(5-stars)+"</span></div>"+
-  "<p>“"+review+"”</p><div class='kv'><span>Recebido</span><b class='price'>"+money(price)+"</b></div>"+
+  "<p>“"+review+"”</p>"+
+  (j.special?"<div class='kv'><span>Serviço</span><b>"+money(j.warranty?0:j.agreedPrice)+"</b></div>"+
+   "<div class='kv'><span>Gorjeta da missão</span><b class='price'>"+money(specialBonus)+"</b></div>":"")+
+  "<div class='kv'><span>Recebido</span><b class='price'>"+money(price)+"</b></div>"+
   "<div class='kv'><span>Reputação</span><b>"+S.rep.toFixed(1)+" / 5</b></div>"+
   "<div class='row' style='justify-content:flex-end;margin-top:.8rem'><button class='btn' onclick='closeModal()'>Continuar</button></div>");
  sfx.coin();buzz(40);
@@ -1579,7 +1587,7 @@ function renderLoja(){
  h+=q.map(jobCard).join("");
  if(ready.length){h+="<h2 class='sec'>PRONTOS PRA ENTREGAR</h2>"+ready.map(j=>
    "<div class='card row between'><div><b>"+j.client+"</b><div class='small muted'>"+j.device.name+"</div></div>"+
-   "<button class='btn small teal' data-tut='deliver' onclick=\"UI.selJob='"+j.id+"';UI.tab='bancada';render()\">Entregar ("+money(j.warranty?0:j.agreedPrice)+")</button></div>").join("");}
+   "<button class='btn small teal' data-tut='deliver' onclick=\"deliverJob('"+j.id+"')\">Entregar ("+money(j.warranty?0:j.agreedPrice)+")</button></div>").join("");}
  if(approved.length){h+="<h2 class='sec'>APROVADOS NA BANCADA</h2>"+approved.map(j=>
    "<div class='card row between'><div><b>"+j.client+"</b><div class='small muted'>"+j.device.name+" · "+money(j.agreedPrice)+"</div></div>"+
    "<button class='btn small' onclick=\"UI.selJob='"+j.id+"';UI.tab='bancada';render()\">Reparar</button></div>").join("");}
@@ -2379,7 +2387,7 @@ function syncClients(st,t){
  Object.keys(ACT.clients).forEach(id=>{
    if(seen.has(id))return;
    const a=ACT.clients[id];
-   if(a.phase==="leaving"||a.phase==="celebrating")return;
+   if(a.delivering||a.phase==="leaving"||a.phase==="celebrating")return;
    /* cliente saiu do fluxo (entregue/recusado/desistiu): vai embora andando */
    a.phase="leaving";a.label=null;
    const door=a.x<640?SPOTS.doorL:SPOTS.doorR;
@@ -2499,14 +2507,24 @@ function choreoQuote(j,approved){
 function choreoDeliver(j,done){
  const a=ACT.clients[j.id],tech=ACT.tech,t=performance.now();
  UI.tab="loja";
+ window.scrollTo({top:0,behavior:SET.reduceFx?"auto":"smooth"});
+ /* o modal só abre depois que ele recebe, comemora e sai de cena —
+    antes abria em 1,75s e cobria a saída inteira */
+ let doneCalled=false;
+ const finish=()=>{if(!doneCalled){doneCalled=true;done();}};
  if(tech){tech.lockUntil=t+2600;tech.path=[];
    walkTo(tech,SPOTS.techCounter,[{x:706,y:528}]);
    tech.onArrive=()=>{tech.pose="entregando";tech.poseUntil=performance.now()+1100;
      tech.angle="frente-direita";};}
  if(a){
+   /* delivering protege a coreografia: sem isso o syncClients via o
+      cliente fora do fluxo (status entregue) e mandava ele embora na
+      hora, pulando receber/comemorar — e a saída passava despercebida */
+   a.delivering=true;
    a.phase="celebrating";a.lockUntil=t+2600;a.path=[];
    routeTo(a,SPOTS.clientCounter);
    a.onArrive=()=>{
+     a.lockUntil=performance.now()+2300;
      a.angle="frente-esquerda";a.pose="recebendo";a.poseUntil=performance.now()+850;
      spawnParticles(a.x-40,a.y-140,"coin",9);
      spawnParticles(a.x,a.y-160,"heart",6);
@@ -2522,11 +2540,22 @@ function choreoDeliver(j,done){
            a.swingStart=performance.now();a.leavingAfterSwing=true;}
          else{routeTo(a,SPOTS.doorR);
            a.onArrive=()=>{delete ACT.clients[j.id];};}
+         setTimeout(finish,SET.reduceFx?300:1000);
        },950);
      },880);
    };
+   /* rede de segurança: se algo travar a coreografia, ele sai mesmo assim */
+   setTimeout(()=>{if(ACT.clients[j.id]===a&&a.delivering&&a.phase!=="leaving"&&a.phase!=="swinging"){
+     a.phase="leaving";a.label=null;a.lockUntil=0;
+     if(a.char==="morcego"){a.pose="especial";a.fadeOutUntil=performance.now()+800;}
+     else if(a.char==="miranha"){a.pose="especial";a.phase="swinging";
+       a.swingFrom={x:a.x,y:a.y};a.swingTo={x:1075,y:110};
+       a.swingStart=performance.now();a.leavingAfterSwing=true;}
+     else{routeTo(a,SPOTS.doorR);a.onArrive=()=>{delete ACT.clients[j.id];};}
+     setTimeout(finish,1000);
+   }},6000);
  }
- setTimeout(done,SET.reduceFx?650:1750);
+ setTimeout(finish,a?(SET.reduceFx?2500:8000):650);
 }
 function catWake(){
  const c=ACT.cat;if(!c)return;
