@@ -4424,9 +4424,26 @@ function furnitureForScene(st,override){
       alinha o eixo do desenho ao eixo da pegada — nunca trocado:
       pegada 2×1 (eixo das colunas) com sprite no mesmo sentido,
       1×2 no outro, costas idem. */
+   /* conferido sprite a sprite (frente e costas): todo móvel
+      retangular nasce com o eixo longo NE-SW (/), inclusive as
+      variantes de bancada/balcão/prateleira e o banco de frente.
+      Únicas exceções: as COSTAS do banco, desenhadas no eixo
+      NW-SE (\) — por isso banco entra só no NE_FRONT, senão a
+      frente espelha pro eixo trocado da pegada (grade vertical,
+      banco horizontal) — e a bicicleta, de perfil lateral, sem
+      eixo isométrico: nela o flip só troca o lado da frente. */
    const NE_FRONT={bancada:1,balcao:1,vitrine:1,prateleira:1,sofa:1,
-     arcade:1,"prateleira-consoles":1,"prateleira-estoque":1};
-   const NE_BACK={bancada:1,balcao:1,vitrine:1,prateleira:1,sofa:1,arcade:1};
+     banco:1,"mesa-gamer":1,arcade:1,
+     "bancada-simples":1,"bancada-microscopio":1,"bancada-solda":1,
+     "bancada-premium":1,"balcao-madeira":1,"balcao-vitrine":1,
+     "balcao-moderno":1,"balcao-caixa":1,"prateleira-consoles":1,
+     "prateleira-estoque":1,"expositor-capinhas":1};
+   const NE_BACK={bancada:1,balcao:1,vitrine:1,prateleira:1,sofa:1,
+     "mesa-gamer":1,arcade:1,
+     "bancada-simples":1,"bancada-microscopio":1,"bancada-solda":1,
+     "bancada-premium":1,"balcao-madeira":1,"balcao-vitrine":1,
+     "balcao-moderno":1,"balcao-caixa":1,"prateleira-consoles":1,
+     "prateleira-estoque":1,"expositor-capinhas":1};
    const spriteNW=rot>=2?!NE_BACK[sprite]:!NE_FRONT[sprite];
    const fpNW=fp.w>fp.d;
    return{id:id,cell:cell,fp:fp,x:cx,cy:cy,frontY:dia[2].y,dia:dia,
@@ -5419,10 +5436,15 @@ function drawBench(g,st,t){
   const j=(selJob()&&jobs.includes(selJob()))?selJob():(jobs[0]||null);
   if(!j){
     shadowAt(g,640,520,300,.4);
-    const cf=charFile("gato","frente-direita","dormindo");
+    /* o gato da bancada é o mesmo selecionado pelo jogador */
+    const cf=charFile(catChar(),"frente-direita","dormindo");
     if(cf){const ci=loadCharImg(cf.src);
-      if(ci){const ch=185,cw=ch*ci.naturalWidth/ci.naturalHeight;
-        g.drawImage(ci,640-cw/2,528-ch,cw,ch);}}
+      if(ci){/* altura normalizada como na cena: dormindo = .64 do
+                sentado (.82 no paraplégico, que dorme na cadeirinha) */
+        const ch=185*((catChar()==="gato-paraplegico"?.82:.64)/.64),
+          cw=ch*ci.naturalWidth/ci.naturalHeight;
+        g.save();g.translate(640,528);if(cf.flip)g.scale(-1,1);
+        g.drawImage(ci,-cw/2,-ch,cw,ch);g.restore();}}
     nameTag(g,640,318,"Bancada livre — o gato aprovou o tapete","rgba(255,140,46,.9)");
     return;
   }
