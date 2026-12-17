@@ -3379,14 +3379,22 @@ function sanitizeJobs(st){
  jobs.forEach(j=>{
   j.device=j.device||{cat:"celular",tier:"barato",name:"Aparelho",value:300,defects:["bateria"]};
   j.device.defects=[...new Set((j.device.defects||[]).filter(d=>DEFECT_BY_ID[d]))];
-  if(!j.device.defects.length&&j.kind!=="proprio")j.device.defects=["bateria"];
+  if(!j.device.defects.length&&!j.repaired&&
+     !["proprio_pronto","prateleira","vendido"].includes(j.status))
+   j.device.defects=["bateria"];
   j.known=[...new Set((j.known||[]).filter(d=>DEFECT_BY_ID[d]))];
   j.testsDone=[...new Set(j.testsDone||[])];
+  /* diagnostico esgotado sem confirmar nada (suspeita nos dois testes
+     que revelam): libera os testes de novo em vez de travar o aparelho */
+  if(["bancada","proprio"].includes(j.status)&&!j.known.length&&
+     j.device.defects.length&&j.testsDone.length&&
+     j.device.defects.every(d=>DEFECT_BY_ID[d].tests.every(t=>j.testsDone.includes(t)))){
+   j.testsDone=[];changed=true;}
   if(!isFinite(j.arriveAt))j.arriveAt=8*60;
   if(!isFinite(j.patience))j.patience=100;
   if(j.kind==="proprio"){
    if(["fila","bancada","aprovado"].includes(j.status)){j.status="proprio";changed=true;}
-   if(stage==="repair"&&j.status==="pronto"){j.status="proprio_pronto";changed=true;}
+   if(j.status==="pronto"){j.status="proprio_pronto";changed=true;}
    if(j.status==="entregue"||j.status==="recusado"||j.status==="foi"){
     j.status=j.repaired?"proprio_pronto":"proprio";changed=true;}
   }else{
@@ -3916,7 +3924,7 @@ function attendJob(id){
  if(maybeClientDialog(j))return;
  if(j.status==="fila"){openClientDialog(j);return;}
  if(j.status==="pronto"){deliverJobAnimated(id);return;}
- if(["bancada","aprovado","proprio"].includes(j.status)){
+ if(["bancada","aprovado","proprio","proprio_pronto"].includes(j.status)){
    UI.selJob=id;openDrawer("bancada");
  }
 }
@@ -3948,8 +3956,10 @@ function runTest(jobId,testId){
  j.device.defects.forEach(did=>{
    const d=DEFECT_BY_ID[did];
    if(d.tests.includes(testId)&&!j.known.includes(did)){
-     /* ferramenta fraca em defeito difícil pode não confirmar de primeira */
-     if(d.diff===3&&!hasUp("microscopio")&&!hasUp("estacao_solda")&&Math.random()<.35&&!j.tutorial){
+     /* ferramenta fraca em defeito difícil pode não confirmar de primeira,
+        mas o ultimo teste que revela sempre confirma: sem beco sem saida */
+     if(d.diff===3&&!hasUp("microscopio")&&!hasUp("estacao_solda")&&Math.random()<.35&&!j.tutorial&&
+        d.tests.some(t=>t!==testId&&!j.testsDone.includes(t))){
        found.push({d,uncertain:true});
      }else{j.known.push(did);found.push({d});}
    }});
@@ -4028,8 +4038,10 @@ function offerBuyback(j){
      S.money-=offer;j.kind="proprio";j.status="proprio";j.boughtFor=offer;j.client="Sua loja";
      j.employeeWorking=false;j.seated=false;j.counter=null;
      j.known=j.device.defects.slice();UI.selJob=j.id;
+     UI.benchStage=null;UI.benchStageJob=null;
+     toast("Aparelho comprado! Repare e ponha na prateleira.");sfx.coin();
+     openDrawer("bancada");autosave();
      tipOnce("revenda","Revenda","Aparelho seu agora: diagnostique/repare na bancada e depois ponha na <b>prateleira</b> com seu preço. Preço acima do mercado encalha; preço justo gira rápido.");
-     toast("Aparelho comprado! Repare e ponha na prateleira.");sfx.coin();render();autosave();
    });
  },400);
 }
@@ -4581,9 +4593,9 @@ function buyLot(lotId){
    S.money-=lot.price;
    const j=makeJob({device:lot.device,kind:"proprio",status:"proprio",client:"Sua loja",boughtFor:lot.price});
    j.known=[];S.jobs.push(j);
-   UI.selJob=j.id;UI.tab="bancada";
+   UI.selJob=j.id;UI.benchStage=null;UI.benchStageJob=null;
    toast("Lote comprado! Diagnostique na bancada — o conteúdo pode surpreender.");
-   sfx.coin();render();autosave();
+   sfx.coin();openDrawer("bancada");autosave();
  });
 }
 function shelveJob(jobId){
@@ -8430,6 +8442,18 @@ function ensureDecorDefaults(st){
  if(!st.decor.layout)st.decor.layout={};
  Object.values(VARIANT_FIELD).forEach(f=>{
    if(!st.decor[f])st.decor[f]=f==="benchStyle"?"bancada":"padrao";});
+ /* angulo das maquinas de venda (uma vez): cards parada na casa padrao
+    antiga vira pra frente da loja (rot 1, paralela a parede direita);
+    snacks troca rot 0<->1 pra manter exatamente o visual que o jogador
+    deixou, agora com a frente no eixo certo da grade */
+ if(!st.decor.vendingAngleV1){
+  st.decor.vendingAngleV1=true;
+  const lay=st.decor.layout||{};
+  const cards=lay["maquina-cards"];
+  if(cards&&cards.c===7&&cards.r===2&&!rotNorm(cards.rot))cards.rot=1;
+  const snacks=lay["maquina-snacks"];
+  if(snacks&&rotNorm(snacks.rot)<2)snacks.rot=1-rotNorm(snacks.rot);
+ }
  /* a melhoria "pintura e piso novos" não existe mais: piso e
     parede são só da aba Visual. Save antigo que comprou a melhoria
     mantém piso xadrez e parede verde-petróleo desbloqueados na
@@ -8500,7 +8524,7 @@ const MODULES={
    sprite:()=>"bebedouro",present:st=>!!st.decor.furniture.bebedouro},
  bicicleta:{label:"Bicicleta de entrega",fp:{w:2,d:1},k:.78,def:{c:6,r:4},
    sprite:()=>"bicicleta-entrega",present:st=>!!st.decor.furniture["bicicleta-entrega"]},
- "maquina-cards":{label:"Máquina de cards",fp:{w:1,d:1},k:.86,def:{c:7,r:2},
+ "maquina-cards":{label:"Máquina de cards",fp:{w:1,d:1},k:.86,def:{c:7,r:2,rot:1},
    sprite:()=>"maquina-cards",
    present:st=>!!st.upgrades["maquina-cards"]&&
     (!st.decor.furniture||st.decor.furniture["maquina-cards"]!==false)},
@@ -8508,7 +8532,7 @@ const MODULES={
    sprite:()=>"jogos-usados",
    present:st=>!!st.upgrades["jogos-usados"]&&
     (!st.decor.furniture||st.decor.furniture["jogos-usados"]!==false)},
- "maquina-snacks":{label:"Máquina de snacks",fp:{w:1,d:1},k:.86,def:{c:7,r:4},
+ "maquina-snacks":{label:"Máquina de snacks",fp:{w:1,d:1},k:.86,def:{c:7,r:4,rot:1},frontNW:true,
    sprite:()=>"maquina-snacks",
    present:st=>!!st.upgrades["maquina-snacks"]&&
     (!st.decor.furniture||st.decor.furniture["maquina-snacks"]!==false)}};
@@ -8872,7 +8896,11 @@ function furnitureForScene(st,override){
      feetY:dia[2].y,w:w,flat:!!m.flat,marker:!!m.marker,rot:rot,
      back:rot>=2,
      counter:!!m.counter,
-     flip:rect?(spriteNW!==fpNW):(rot%2===1),
+     /* quadrado: frente nasce NE-SW (/) e espelha nas rotacoes impares;
+        excecao frontNW (snacks, igual ao banco): a FRENTE nasce NW-SE (\)
+        e as costas NE-SW (/), entao so a frente espelha nas pares --
+        frente/costas e moduleFront ficam no mesmo eixo nas 4 rotacoes */
+     flip:rect?(spriteNW!==fpNW):(m.frontNW&&rot<2?(rot%2===0):(rot%2===1)),
      sprite:m.sprite?m.sprite(st):null,
      depth:cell.c+cell.r+fp.w+fp.d-1.5}; /* maior c+r das casas + .5 */
  });
