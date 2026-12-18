@@ -8543,6 +8543,17 @@ function assetUrl(p){
  const k=p.indexOf("assets/")===0?p.slice(7):p;
  return ASSET_URL[k]||p;
 }
+/* imgs estáticos do HTML (logo, fundo e personagens do menu, gato do
+   loading): no arquivo único o src "assets/..." não existe — a exportação
+   só embute os valores do ASSET_URL. Resolve pelo mapa aqui, senão a logo
+   cai no placeholder "?" do BROKEN_IMG. */
+document.querySelectorAll('img[src^="assets/"]').forEach(el=>{
+ const u=assetUrl(el.getAttribute("src"));
+ if(u&&u!==el.getAttribute("src")){
+  el.dataset.fbk="1";el.src=u;
+  if(el.id==="loadCat")el.style.display="";
+ }
+});
 const IMG={};
 function loadImg(key,src){const im=new Image();im.src=assetUrl(src);IMG[key]=im;return im;}
 loadImg("bench","assets/bench.webp");
